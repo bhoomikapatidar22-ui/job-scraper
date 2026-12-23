@@ -1,0 +1,29 @@
+name: Test email
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send test email
+        env:
+          EMAIL_USER: ${{ secrets.EMAIL_USER }}
+          EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
+        run: |
+          python3 - << 'PY'
+          import os, smtplib
+          from email.mime.text import MIMEText
+          user = os.environ.get("EMAIL_USER", "").strip()
+          pwd = os.environ.get("EMAIL_PASS", "").replace(" ", "").strip()
+          to = os.environ.get("EMAIL_TO", "").strip()
+          print("user set:", bool(user), "| password length:", len(pwd), "| to set:", bool(to))
+          msg = MIMEText("Test email from your job scraper. It works!")
+          msg["Subject"] = "Job scraper test"
+          msg["From"] = user
+          msg["To"] = to
+          with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=60) as s:
+              s.login(user, pwd)
+              s.sendmail(user, [a.strip() for a in to.split(",")], msg.as_string())
+          print("SENT OK")
+          PY
