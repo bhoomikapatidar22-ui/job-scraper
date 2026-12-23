@@ -17,13 +17,30 @@ jobs:
           user = os.environ.get("EMAIL_USER", "").strip()
           pwd = os.environ.get("EMAIL_PASS", "").replace(" ", "").strip()
           to = os.environ.get("EMAIL_TO", "").strip()
-          print("user set:", bool(user), "| password length:", len(pwd), "| to set:", bool(to))
+          print("user ends with @gmail.com:", user.lower().endswith("@gmail.com"), "| @ count:", user.count("@"))
+          print("password is 16 lowercase letters:", len(pwd) == 16 and pwd.isalpha() and pwd.islower())
+          print("to set:", bool(to), "| to ends with @gmail.com:", to.lower().endswith("@gmail.com"))
           msg = MIMEText("Test email from your job scraper. It works!")
           msg["Subject"] = "Job scraper test"
           msg["From"] = user
           msg["To"] = to
-          with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=60) as s:
-              s.login(user, pwd)
-              s.sendmail(user, [a.strip() for a in to.split(",")], msg.as_string())
-          print("SENT OK")
+          def via_ssl():
+              return smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=60)
+          def via_tls():
+              s = smtplib.SMTP("smtp.gmail.com", 587, timeout=60)
+              s.starttls()
+              return s
+          ok = False
+          for name, make in (("port 465", via_ssl), ("port 587", via_tls)):
+              try:
+                  with make() as s:
+                      s.login(user, pwd)
+                      s.sendmail(user, [a.strip() for a in to.split(",")], msg.as_string())
+                  print("SENT OK via", name)
+                  ok = True
+                  break
+              except Exception as e:
+                  print("FAILED via", name, "->", type(e).__name__, str(e)[:200])
+          if not ok:
+              raise SystemExit(1)
           PY
