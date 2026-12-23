@@ -199,18 +199,76 @@ def build_email(jobs):
     return body, text
 
 
-def send_email(jobs):
-    user, pwd, to = os.environ["EMAIL_USER"], os.environ["EMAIL_PASS"], os.environ["EMAIL_TO"]
+def send_via_gmail(jobs):
+    user = os.environ.get("EMAIL_USER", "").strip()
+    pwd = os.environ.get("EMAIL_PASS", "").replace(" ", "").strip()
+    to = os.environ.get("EMAIL_TO", "").strip()
+    missing = [n for n, v in (("EMAIL_USER", user), ("EMAIL_PASS", pwd), ("EMAIL_TO", to)) if not v]
+    if missing:
+        raise SystemExit(f"Secret(s) empty or missing: {', '.join(missing)}. Re-add them in repo Settings > Secrets.")
+
     html_body, text_body = build_email(jobs)
     msg = MIMEMultipart("alternative")
     msg["Subject"] = f"{len(jobs)} new analytics/strategy jobs – {NOW:%d %b %Y}"
     msg["From"], msg["To"] = user, to
-    msg.attach(MIMEText(text_body, "plain"))
-    msg.attach(MIMEText(html_body, "html"))
-    with smtplib.SMTP_SSL("smtp.gmail.com", 465) as s:
-        s.login(user, pwd)
-        s.sendmail(user, [a.strip() for a in to.split(",")], msg.as_string())
-    log.info("Email sent with %d jobs", len(jobs))
+    msg.attach(MIMEText(text_body, "plain", "utf-8"))
+    msg.attach(MIMEText(html_body, "html", "utf-8"))
+    recipients = [a.strip() for a in to.split(",") if a.strip()]
+
+    last_err = None
+    for mode in ("ssl465", "starttls587"):
+        try:
+            if mode == "ssl465":
+                server = smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=60)
+            else:
+                server = smtplib.SMTP("smtp.gmail.com", 587, timeout=60)
+                server.starttls()
+            with server:
+                server.login(user, pwd)
+                server.sendmail(user, recipients, msg.as_string())
+            log.info("Email sent with %d jobs (%s)", len(jobs), mode)
+            return
+        except smtplib.SMTPAuthenticationError as e:
+            raise SystemExit(
+                f"Gmail rejected the login for '{user}'. Check EMAIL_USER is a valid Gmail address "
+                f"and EMAIL_PASS is a 16-character App Password. Details: {e}"
+            )
+        except Exception as e:
+            log.warning("Email attempt via %s failed: %s", mode, e)
+            last_err = e
+    raise SystemExit(
+        f"Could not send email for '{user}' (Gmail closed the connection). Most likely EMAIL_USER "
+        f"is misspelled or EMAIL_PASS is not a valid App Password. Last error: {last_err}"
+    )
+
+
+def send_via_resend(jobs):
+    key = os.environ["RESEND_API_KEY"].strip()
+    to = os.environ.get("EMAIL_TO", "").strip()
+    if not to:
+        raise SystemExit("EMAIL_TO secret is empty.")
+    sender = os.environ.get("EMAIL_FROM", "").strip() or "Job Alerts <onboarding@resend.dev>"
+    html_body, text_body = build_email(jobs)
+    r = requests.post(
+        "https://api.resend.com/emails",
+        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json",
+                 "User-Agent": "job-scraper/1.0"},
+        json={"from": sender,
+              "to": [a.strip() for a in to.split(",") if a.strip()],
+              "subject": f"{len(jobs)} new analytics/strategy jobs – {NOW:%d %b %Y}",
+              "html": html_body, "text": text_body},
+        timeout=60,
+    )
+    if r.status_code >= 300:
+        raise SystemExit(f"Resend rejected the email ({r.status_code}): {r.text[:300]}")
+    log.info("Email sent via Resend with %d jobs", len(jobs))
+
+
+def send_email(jobs):
+    if os.environ.get("RESEND_API_KEY", "").strip():
+        send_via_resend(jobs)
+    else:
+        send_via_gmail(jobs)
 
 
 # --------------------------------------------------------------------- main
@@ -236,7 +294,13 @@ def main():
         if k in seen or k in batch_keys:
             continue
         batch_keys.add(k)
-        fresh.append(j)
+        fresh.append((k, j))
+
+    # Jobs with a stated experience requirement first, then the rest.
+    fresh.sort(key=lambda kj: kj[1]["years"] is None)
+    fresh = fresh[: config.MAX_JOBS_PER_EMAIL]  # the remainder is sent in the next run
+    batch_keys = {k for k, _ in fresh}
+    fresh = [j for _, j in fresh]
 
     log.info("%d new eligible jobs after filtering/dedupe", len(fresh))
     if fresh or config.SEND_EMAIL_WHEN_EMPTY:

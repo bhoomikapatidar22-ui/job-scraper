@@ -64,4 +64,5 @@ LEVER_BOARDS = ["cred"]
 ASHBY_BOARDS = ["ramp"]
 
 # ---- Email ---------------------------------------------------------------
+MAX_JOBS_PER_EMAIL = 60   # keeps the email readable; extra jobs go out in the next run
 SEND_EMAIL_WHEN_EMPTY = False
