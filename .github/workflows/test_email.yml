@@ -7,40 +7,27 @@ jobs:
     steps:
       - name: Send test email
         env:
-          EMAIL_USER: ${{ secrets.EMAIL_USER }}
-          EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           EMAIL_TO: ${{ secrets.EMAIL_TO }}
         run: |
           python3 - << 'PY'
-          import os, smtplib
-          from email.mime.text import MIMEText
-          user = os.environ.get("EMAIL_USER", "").strip()
-          pwd = os.environ.get("EMAIL_PASS", "").replace(" ", "").strip()
+          import os, json, urllib.request, urllib.error
+          key = os.environ.get("RESEND_API_KEY", "").strip()
           to = os.environ.get("EMAIL_TO", "").strip()
-          print("user ends with @gmail.com:", user.lower().endswith("@gmail.com"), "| @ count:", user.count("@"))
-          print("password is 16 lowercase letters:", len(pwd) == 16 and pwd.isalpha() and pwd.islower())
-          print("to set:", bool(to), "| to ends with @gmail.com:", to.lower().endswith("@gmail.com"))
-          msg = MIMEText("Test email from your job scraper. It works!")
-          msg["Subject"] = "Job scraper test"
-          msg["From"] = user
-          msg["To"] = to
-          def via_ssl():
-              return smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=60)
-          def via_tls():
-              s = smtplib.SMTP("smtp.gmail.com", 587, timeout=60)
-              s.starttls()
-              return s
-          ok = False
-          for name, make in (("port 465", via_ssl), ("port 587", via_tls)):
-              try:
-                  with make() as s:
-                      s.login(user, pwd)
-                      s.sendmail(user, [a.strip() for a in to.split(",")], msg.as_string())
-                  print("SENT OK via", name)
-                  ok = True
-                  break
-              except Exception as e:
-                  print("FAILED via", name, "->", type(e).__name__, str(e)[:200])
-          if not ok:
+          print("key set:", bool(key), "| starts with re_:", key.startswith("re_"), "| to set:", bool(to))
+          req = urllib.request.Request(
+              "https://api.resend.com/emails",
+              data=json.dumps({
+                  "from": "Job Alerts <onboarding@resend.dev>",
+                  "to": [a.strip() for a in to.split(",")],
+                  "subject": "Job scraper test",
+                  "text": "Test email from your job scraper. It works!",
+              }).encode(),
+              headers={"Authorization": "Bearer " + key, "Content-Type": "application/json", "User-Agent": "job-scraper/1.0"},
+          )
+          try:
+              print("SENT OK:", urllib.request.urlopen(req, timeout=60).read().decode())
+          except urllib.error.HTTPError as e:
+              print("FAILED:", e.code, e.read().decode())
               raise SystemExit(1)
           PY
